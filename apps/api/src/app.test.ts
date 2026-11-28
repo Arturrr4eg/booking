@@ -25,6 +25,9 @@ function createFakeDb() {
       create: vi.fn().mockResolvedValue({ id: 'token-2' }),
       updateMany: vi.fn().mockResolvedValue({ count: 1 }),
     },
+    business: {
+      findUnique: vi.fn().mockResolvedValue(null),
+    },
   };
 }
 
@@ -939,4 +942,98 @@ describe('обработка ошибок', () => {
     expect(response.statusCode).toBe(400);
     expect(response.json()).toHaveProperty('message');
   });
+});
+
+describe('GET /businesses/:slug', () => {
+  // Строка как из настоящей базы: со служебными полями, которые наружу уходить не должны.
+  const businessRow = {
+    id: 'business-1',
+    ownerId: 'user-1',
+    slug: 'demo',
+    name: 'Студия Анны',
+    description: null,
+    timezone: 'Europe/Moscow',
+    createdAt: new Date('2026-01-01'),
+    updatedAt: new Date('2026-01-01'),
+    services: [
+      {
+        id: 'service-1',
+        businessId: 'business-1',
+        name: 'Стрижка',
+        description: 'Мытьё и укладка включены',
+        durationMin: 60,
+        priceCents: 150000,
+        isActive: true,
+        createdAt: new Date('2026-01-01'),
+        updatedAt: new Date('2026-01-01'),
+      },
+    ],
+  };
+
+  it('отдаёт бизнес и услуги только с публичными полями', async () => {
+    const db = createFakeDb();
+    db.business.findUnique.mockResolvedValue(businessRow);
+    const app = await buildTestApp(db);
+
+    const response = await app.inject({ method: 'GET', url: '/businesses/demo' });
+
+    expect(response.statusCode).toBe(200);
+    // toEqual, а не toMatchObject: лишний ownerId или isActive уронит тест.
+    expect(response.json()).toEqual({
+      slug: 'demo',
+      name: 'Студия Анны',
+      description: null,
+      timezone: 'Europe/Moscow',
+      services: [
+        {
+          id: 'service-1',
+          name: 'Стрижка',
+          description: 'Мытьё и укладка включены',
+          durationMin: 60,
+          priceCents: 150000,
+        },
+      ],
+    });
+  });
+
+  it('просит у базы только активные услуги в стабильном порядке', async () => {
+    // Фейк сам не фильтрует, поэтому проверяем «заказ», который код отдал базе.
+    const db = createFakeDb();
+    db.business.findUnique.mockResolvedValue(businessRow);
+    const app = await buildTestApp(db);
+
+    await app.inject({ method: 'GET', url: '/businesses/demo' });
+
+    expect(db.business.findUnique).toHaveBeenCalledWith({
+      where: { slug: 'demo' },
+      include: {
+        services: { where: { isActive: true }, orderBy: { name: 'asc' } },
+      },
+    });
+  });
+
+  it('отвечает 404, если бизнеса нет', async () => {
+    const app = await buildTestApp(createFakeDb());
+
+    const response = await app.inject({ method: 'GET', url: '/businesses/nope' });
+
+    expect(response.statusCode).toBe(404);
+    expect(response.json()).toEqual({ error: 'Business not found' });
+  });
+
+  it.each(['DEMO', 'demo!', 'a'.repeat(65)])(
+    'отвечает 400 на кривой slug «%s» и не ходит в базу',
+    async (slug) => {
+      const db = createFakeDb();
+      const app = await buildTestApp(db);
+
+      const response = await app.inject({
+        method: 'GET',
+        url: `/businesses/${encodeURIComponent(slug)}`,
+      });
+
+      expect(response.statusCode).toBe(400);
+      expect(db.business.findUnique).not.toHaveBeenCalled();
+    },
+  );
 });

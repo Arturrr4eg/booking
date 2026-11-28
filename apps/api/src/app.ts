@@ -3,10 +3,11 @@ import jwt from '@fastify/jwt';
 import Fastify, { type FastifyError, type FastifyInstance } from 'fastify';
 import { healthRoutes, type HealthDeps } from './routes/health.js';
 import { authRoutes, type AuthDeps } from './routes/auth.js';
+import { businessRoutes, type BusinessDeps } from './routes/businesses.js';
 import fastifyCookie from '@fastify/cookie';
 
 export interface AppOptions {
-  db: HealthDeps['db'] & AuthDeps['db'];
+  db: HealthDeps['db'] & AuthDeps['db'] & BusinessDeps['db'];
   webOrigin: string;
   logger?: boolean;
   jwtSecret: string;
@@ -50,6 +51,7 @@ export async function buildApp({
 
   healthRoutes(app, { db });
   authRoutes(app, { db, isProduction });
+  businessRoutes(app, { db });
 
   return app;
 }

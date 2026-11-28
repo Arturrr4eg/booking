@@ -101,7 +101,10 @@ model Service {
   business Business  @relation(fields: [businessId], references: [id], onDelete: Cascade)
   bookings Booking[]
 
-  @@index([businessId])
+  /// У одного бизнеса не бывает двух услуг с одним названием. Заодно даёт seed
+  /// стабильный ключ для upsert. Индекс по (businessId, name) обслуживает и поиск
+  /// по одному businessId, поэтому отдельный @@index([businessId]) не нужен.
+  @@unique([businessId, name])
 }
 
 /// Рабочий интервал в конкретный день недели. Несколько строк на день = перерыв.
