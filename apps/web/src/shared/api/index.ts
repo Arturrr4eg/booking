@@ -12,3 +12,5 @@ export { authFetch } from './auth-fetch';
 // Только тип: он стирается при сборке, поэтому server-only не попадёт в браузер.
 // Саму getServerMe импортировать напрямую из './server-me' и только на сервере.
 export type { ServerMeResult } from './server-me';
+// Тоже только типы: сам getBusiness импортировать из './business' и только на сервере.
+export type { GetBusinessResult, PublicBusiness } from './business';
