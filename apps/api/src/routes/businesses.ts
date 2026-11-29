@@ -1,15 +1,11 @@
 import type { FastifyInstance } from 'fastify';
 import z from 'zod';
 import type { Business, PrismaClient, Service } from '../generated/prisma/client.js';
+import { slugParamsSchema } from './slug.js';
 
 export interface BusinessDeps {
   db: { business: Pick<PrismaClient['business'], 'findUnique'> };
 }
-
-const paramsSchema = z.object({
-  // Только маленькие латинские буквы, цифры и дефис.
-  slug: z.string().regex(/^[a-z0-9-]{1,64}$/),
-});
 
 // Типы строк берём из сгенерированных моделей Prisma: поменяется схема — поменяются и они.
 type ServiceRow = Pick<Service, 'id' | 'name' | 'description' | 'durationMin' | 'priceCents'>;
@@ -41,7 +37,7 @@ function toPublicBusiness(b: BusinessRow) {
 export function businessRoutes(app: FastifyInstance, { db }: BusinessDeps) {
   // Публичный: без authenticate, страницу бизнеса видит кто угодно.
   app.get('/businesses/:slug', async (request, reply) => {
-    const parsed = paramsSchema.safeParse(request.params);
+    const parsed = slugParamsSchema.safeParse(request.params);
     if (!parsed.success) {
       return reply.status(400).send({ error: z.flattenError(parsed.error) });
     }
