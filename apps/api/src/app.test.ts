@@ -28,6 +28,9 @@ function createFakeDb() {
     business: {
       findUnique: vi.fn().mockResolvedValue(null),
     },
+    booking: {
+      findMany: vi.fn().mockResolvedValue([]),
+    },
   };
 }
 
@@ -1036,4 +1039,230 @@ describe('GET /businesses/:slug', () => {
       expect(db.business.findUnique).not.toHaveBeenCalled();
     },
   );
+});
+
+describe('GET /businesses/:slug/slots', () => {
+  const serviceId = '3f2b8c1e-5d4a-4e6f-8a7b-9c0d1e2f3a4b';
+  const now = new Date('2026-11-30T12:00:00Z');
+
+  const businessRow = {
+    id: 'business-1',
+    ownerId: 'user-1',
+    slug: 'demo',
+    timezone: 'Europe/Moscow',
+    services: [{ id: serviceId, durationMin: 60 }],
+    workingHours: [
+      { weekday: 1, startMinute: 600, endMinute: 720 }, // вт 10:00–12:00
+      { weekday: 2, startMinute: 900, endMinute: 960 }, // ср 15:00–16:00
+    ],
+  };
+
+  function createDbWithBusiness(overrides: Partial<typeof businessRow> = {}) {
+    const db = createFakeDb();
+    db.business.findUnique.mockResolvedValue({ ...businessRow, ...overrides });
+    return db;
+  }
+
+  async function getSlots(
+    db: ReturnType<typeof createFakeDb>,
+    { slug = 'demo', query = `serviceId=${serviceId}&date=2026-12-01`, at = now } = {},
+  ) {
+    const app = await buildTestApp(db, { now: () => at });
+    return app.inject({ method: 'GET', url: `/businesses/${slug}/slots?${query}` });
+  }
+
+  const onDate = (date: string) => `serviceId=${serviceId}&date=${date}`;
+
+  it('отдаёт свободные слоты в UTC и запрещает кэш', async () => {
+    const response = await getSlots(createDbWithBusiness());
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({
+      slots: [
+        '2026-12-01T07:00:00.000Z',
+        '2026-12-01T07:15:00.000Z',
+        '2026-12-01T07:30:00.000Z',
+        '2026-12-01T07:45:00.000Z',
+        '2026-12-01T08:00:00.000Z',
+      ],
+    });
+    expect(response.headers['cache-control']).toBe('no-store');
+  });
+
+  it('учитывает длительность услуги', async () => {
+    const db = createDbWithBusiness({ services: [{ id: serviceId, durationMin: 120 }] });
+
+    const response = await getSlots(db);
+
+    expect(response.json()).toEqual({ slots: ['2026-12-01T07:00:00.000Z'] });
+  });
+
+  it('убирает время, занятое записями', async () => {
+    const db = createDbWithBusiness();
+    db.booking.findMany.mockResolvedValue([
+      {
+        startsAt: new Date('2026-12-01T07:00:00Z'),
+        endsAt: new Date('2026-12-01T08:00:00Z'),
+        status: 'PENDING',
+      },
+    ]);
+
+    const response = await getSlots(db);
+
+    expect(response.json()).toEqual({ slots: ['2026-12-01T08:00:00.000Z'] });
+  });
+
+  it('на сегодня не отдаёт прошедшее время', async () => {
+    const response = await getSlots(createDbWithBusiness(), {
+      at: new Date('2026-12-01T07:40:00Z'),
+    });
+
+    expect(response.json()).toEqual({
+      slots: ['2026-12-01T07:45:00.000Z', '2026-12-01T08:00:00.000Z'],
+    });
+  });
+
+  it('спрашивает время на каждый запрос, а не один раз при запуске', async () => {
+    let current = new Date('2026-12-01T07:40:00Z');
+    const app = await buildTestApp(createDbWithBusiness(), { now: () => current });
+    const url = `/businesses/demo/slots?${onDate('2026-12-01')}`;
+
+    await app.inject({ method: 'GET', url });
+    current = new Date('2026-12-01T07:50:00Z');
+    const response = await app.inject({ method: 'GET', url });
+
+    expect(response.json()).toEqual({ slots: ['2026-12-01T08:00:00.000Z'] });
+  });
+
+  it('без параметра now берёт текущее время', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-01T07:50:00Z') });
+    try {
+      const app = await buildTestApp(createDbWithBusiness());
+      vi.setSystemTime(new Date('2026-12-01T07:55:00Z'));
+      const url = `/businesses/demo/slots?${onDate('2026-12-01')}`;
+
+      expect((await app.inject({ method: 'GET', url })).json()).toEqual({
+        slots: ['2026-12-01T08:00:00.000Z'],
+      });
+
+      // Сервер не перезапускали, а время ушло вперёд.
+      vi.setSystemTime(new Date('2026-12-01T08:05:00Z'));
+      expect((await app.inject({ method: 'GET', url })).json()).toEqual({ slots: [] });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('просит у базы только нужную активную услугу этого бизнеса', async () => {
+    const db = createDbWithBusiness();
+
+    await getSlots(db);
+
+    expect(db.business.findUnique).toHaveBeenCalledWith({
+      where: { slug: 'demo' },
+      include: {
+        services: { where: { id: serviceId, isActive: true } },
+        workingHours: true,
+      },
+    });
+  });
+
+  it.each([
+    ['Europe/Moscow', '2026-11-30T21:00:00Z', '2026-12-01T21:00:00Z'],
+    ['Asia/Vladivostok', '2026-11-30T14:00:00Z', '2026-12-01T14:00:00Z'],
+  ])('просит записи за день в таймзоне %s и без данных клиента', async (timezone, from, to) => {
+    const db = createDbWithBusiness({ timezone });
+
+    await getSlots(db);
+
+    expect(db.booking.findMany).toHaveBeenCalledWith({
+      where: {
+        businessId: 'business-1',
+        startsAt: { lt: new Date(to) },
+        endsAt: { gt: new Date(from) },
+      },
+      select: { startsAt: true, endsAt: true, status: true },
+    });
+  });
+
+  it('выходной — пустой список', async () => {
+    const response = await getSlots(createDbWithBusiness(), { query: onDate('2026-12-06') });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({ slots: [] });
+  });
+
+  // Полночь в Москве — 21:00 UTC.
+  it.each([
+    ['день ещё идёт', '2026-12-01T20:59:59Z', 1],
+    ['день кончился', '2026-12-01T21:00:00Z', 0],
+  ])('%s (%s): запросов за записями — %i', async (_name, at, calls) => {
+    const db = createDbWithBusiness();
+
+    const response = await getSlots(db, { at: new Date(at) });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({ slots: [] });
+    expect(db.booking.findMany).toHaveBeenCalledTimes(calls);
+  });
+
+  // Начало 1 декабря в Москве минус 60 дней — 1 октября, 21:00 UTC.
+  it('ровно за 60 дней записаться можно', async () => {
+    const response = await getSlots(createDbWithBusiness(), {
+      at: new Date('2026-10-01T21:00:00Z'),
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json<{ slots: string[] }>().slots).toHaveLength(5);
+  });
+
+  it('дальше 60 дней — 400, за записями не ходит', async () => {
+    const db = createDbWithBusiness();
+
+    const response = await getSlots(db, { at: new Date('2026-10-01T20:59:59Z') });
+
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toEqual({ error: 'Date is too far' });
+    expect(db.booking.findMany).not.toHaveBeenCalled();
+  });
+
+  it('отвечает 404, если бизнеса нет', async () => {
+    const response = await getSlots(createFakeDb());
+
+    expect(response.statusCode).toBe(404);
+    expect(response.json()).toEqual({ error: 'Business not found' });
+    expect(response.headers['cache-control']).toBe('no-store');
+  });
+
+  it('отвечает 404, если услуги нет, она выключена или чужая', async () => {
+    const response = await getSlots(createDbWithBusiness({ services: [] }));
+
+    expect(response.statusCode).toBe(404);
+    expect(response.json()).toEqual({ error: 'Service not found' });
+  });
+
+  it('таймзоны нет в таблице — 500 без подробностей', async () => {
+    const response = await getSlots(createDbWithBusiness({ timezone: 'Europe/Berlin' }));
+
+    expect(response.statusCode).toBe(500);
+    expect(response.json()).toEqual({ error: 'Internal Server Error' });
+  });
+
+  it.each([
+    ['кривой slug', { slug: 'DEMO' }],
+    ['нет serviceId', { query: 'date=2026-12-01' }],
+    ['serviceId не uuid', { query: 'serviceId=abc&date=2026-12-01' }],
+    ['нет даты', { query: `serviceId=${serviceId}` }],
+    ['дата не в том формате', { query: onDate('01.12.2026') }],
+    ['несуществующая дата', { query: onDate('2026-02-31') }],
+    ['дата со временем', { query: onDate('2026-12-01T10:00') }],
+    ['две даты', { query: `${onDate('2026-12-01')}&date=2026-12-02` }],
+  ])('%s — 400, в базу не ходит', async (_name, request) => {
+    const db = createDbWithBusiness();
+
+    const response = await getSlots(db, request);
+
+    expect(response.statusCode).toBe(400);
+    expect(db.business.findUnique).not.toHaveBeenCalled();
+  });
 });
