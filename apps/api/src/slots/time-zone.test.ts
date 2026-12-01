@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { RUSSIAN_OFFSET_HOURS, zonedTimeToUtc } from './time-zone.js';
+import { RUSSIAN_OFFSET_HOURS, utcToZonedDate, zonedTimeToUtc } from './time-zone.js';
 
 describe('zonedTimeToUtc', () => {
   it.each([
@@ -14,6 +14,25 @@ describe('zonedTimeToUtc', () => {
 
   it.each(['Europe/Berlin', 'toString', ''])('таймзоны %j нет в таблице — ошибка', (timeZone) => {
     expect(() => zonedTimeToUtc('2026-12-01', 600, timeZone)).toThrow('Неизвестная таймзона');
+  });
+});
+
+describe('utcToZonedDate', () => {
+  it.each([
+    [
+      'Москва, за миллисекунду до полуночи',
+      'Europe/Moscow',
+      '2026-12-01T20:59:59.999Z',
+      '2026-12-01',
+    ],
+    ['Москва, ровно полночь', 'Europe/Moscow', '2026-12-01T21:00:00.000Z', '2026-12-02'],
+    ['Камчатка — в UTC ещё вчера', 'Asia/Kamchatka', '2026-11-30T22:00:00.000Z', '2026-12-01'],
+  ])('%s', (_name, timeZone, moment, expected) => {
+    expect(utcToZonedDate(new Date(moment), timeZone)).toBe(expected);
+  });
+
+  it('неизвестная таймзона — ошибка', () => {
+    expect(() => utcToZonedDate(new Date(0), 'Europe/Berlin')).toThrow('Неизвестная таймзона');
   });
 });
 

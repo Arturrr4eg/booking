@@ -129,6 +129,9 @@ enum BookingStatus {
   COMPLETED
 }
 
+/// Записи одного бизнеса (кроме CANCELLED) не пересекаются по времени. Это держит база:
+/// ограничения Booking_no_overlap и Booking_time_order есть только в SQL миграции
+/// booking_no_overlap, схема Prisma их описать не умеет.
 model Booking {
   id          String        @id @default(uuid())
   businessId  String
