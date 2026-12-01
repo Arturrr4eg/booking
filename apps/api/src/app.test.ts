@@ -7,6 +7,7 @@ import { buildApp, type AppOptions } from './app.js';
 function createFakeDb() {
   return {
     $queryRaw: vi.fn().mockResolvedValue([1]),
+    $transaction: vi.fn(),
     user: {
       findUnique: vi.fn().mockResolvedValue(null),
       create: vi.fn().mockResolvedValue({
@@ -30,6 +31,7 @@ function createFakeDb() {
     },
     booking: {
       findMany: vi.fn().mockResolvedValue([]),
+      create: vi.fn(),
     },
   };
 }

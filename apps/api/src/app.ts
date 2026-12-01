@@ -5,10 +5,11 @@ import { healthRoutes, type HealthDeps } from './routes/health.js';
 import { authRoutes, type AuthDeps } from './routes/auth.js';
 import { businessRoutes, type BusinessDeps } from './routes/businesses.js';
 import { slotRoutes, type SlotDeps } from './routes/slots.js';
+import { bookingRoutes, type BookingDeps } from './routes/bookings.js';
 import fastifyCookie from '@fastify/cookie';
 
 export interface AppOptions {
-  db: HealthDeps['db'] & AuthDeps['db'] & BusinessDeps['db'] & SlotDeps['db'];
+  db: HealthDeps['db'] & AuthDeps['db'] & BusinessDeps['db'] & SlotDeps['db'] & BookingDeps['db'];
   webOrigin: string;
   logger?: boolean;
   jwtSecret: string;
@@ -57,6 +58,7 @@ export async function buildApp({
   authRoutes(app, { db, isProduction });
   businessRoutes(app, { db });
   slotRoutes(app, { db, now });
+  bookingRoutes(app, { db, now });
 
   return app;
 }

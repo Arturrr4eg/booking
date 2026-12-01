@@ -13,5 +13,12 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["src", "prisma.config.ts", "vitest.config.ts", "prisma"]
+  "include": [
+    "src",
+    "prisma.config.ts",
+    "vitest.config.ts",
+    "vitest.db.config.ts",
+    "tests",
+    "prisma"
+  ]
 }

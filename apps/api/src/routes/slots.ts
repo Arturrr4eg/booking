@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import z from 'zod';
 import type { PrismaClient } from '../generated/prisma/client.js';
+import { isTooFar } from '../slots/booking-window.js';
 import { getFreeSlots } from '../slots/free-slots.js';
 import { zonedTimeToUtc } from '../slots/time-zone.js';
 import { slugParamsSchema } from './slug.js';
@@ -12,9 +13,6 @@ export interface SlotDeps {
   };
   now: () => Date;
 }
-
-const MAX_DAYS_AHEAD = 60;
-const MAX_AHEAD_MS = MAX_DAYS_AHEAD * 24 * 60 * 60_000;
 
 const querySchema = z.object({ serviceId: z.uuid(), date: z.iso.date() });
 
@@ -55,7 +53,7 @@ export function slotRoutes(app: FastifyInstance, { db, now: getNow }: SlotDeps) 
     const dayStart = zonedTimeToUtc(date, 0, business.timezone);
     const dayEnd = zonedTimeToUtc(date, 24 * 60, business.timezone);
 
-    if (dayStart.getTime() - now.getTime() > MAX_AHEAD_MS) {
+    if (isTooFar(date, business.timezone, now)) {
       return reply.status(400).send({ error: 'Date is too far' });
     }
     // Прошедший день — не ошибка: страницу могли открыть до полуночи.
